@@ -1,0 +1,15 @@
+{
+  "about": "Flat, warm and soft, like a gouache painting. The numbers: 0 switches an effect off.",
+  "exposure": 0,
+  "broad": 0.8,
+  "saturation": 1.2,
+  "white": "#f8f0e4", "white_amount": 0.5,
+  "black": "#1a1f33",
+  "brush": 0.10,
+  "shade": "#5a6fb0", "shade_amount": 0.35,
+  "corners": 0.8,
+  "rim": 0.35,
+  "haze": 0.35, "haze_from": 10, "haze_to": 250,
+  "glow": 0.16, "beams": 0.5, "highlights": 0.42,
+  "contrast": 0.16, "vignette": 0.62, "grain": 0.022
+}

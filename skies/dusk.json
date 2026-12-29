@@ -1,0 +1,6 @@
+{
+  "about": "Just before sunset: gold low down, violet high up.",
+  "bands": [[-90, "#1f2438"], [-3, "#6b5468"], [0, "#f5b277"], [6, "#ef9a78"], [18, "#b77f96"], [38, "#5f6aa0"], [90, "#2a3568"]],
+  "halo": 1.0, "clouds": 0.6, "cloud_light": "#ffc793", "cloud_shade": "#7b6a93", "stars": 0.25,
+  "sun": {"from": [0.75, 0.55, 0.16], "color": "#ffb26a", "strength": 4.2, "wide": 1.2}
+}

@@ -1,0 +1,6 @@
+{
+  "about": "Moonlight.",
+  "bands": [[-90, "#070a14"], [0, "#26375a"], [14, "#17244a"], [50, "#0c1430"], [90, "#080d22"]],
+  "halo": 0.4, "clouds": 0.3, "cloud_light": "#4a5f8e", "cloud_shade": "#1a2546", "stars": 1,
+  "sun": {"from": [-0.5, 0.6, 0.55], "color": "#a9c4ff", "strength": 0.9, "wide": 0.6}
+}

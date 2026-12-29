@@ -1,0 +1,14 @@
+{
+  "about": "As a camera would see it: natural light, no paint.",
+  "exposure": 0,
+  "broad": 0,
+  "saturation": 1,
+  "white_amount": 0,
+  "brush": 0,
+  "shade_amount": 0,
+  "corners": 0.25,
+  "rim": 0,
+  "haze": 0,
+  "glow": 0.05, "beams": 0.2, "highlights": 0.2,
+  "contrast": 0.1, "vignette": 0.25, "grain": 0.012
+}

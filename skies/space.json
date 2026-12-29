@@ -1,0 +1,6 @@
+{
+  "about": "Black, with stars and a hard sun.",
+  "bands": [[-90, "#020308"], [90, "#020308"]],
+  "stars": 1.2,
+  "sun": {"from": [0.6, -0.5, 0.35], "color": "#fff4e6", "strength": 5, "wide": 0.53}
+}

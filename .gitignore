@@ -1,0 +1,7 @@
+filmray
+filmray.exe
+out/
+__pycache__/
+*.pyc
+.DS_Store
+build/

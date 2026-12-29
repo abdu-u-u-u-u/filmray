@@ -1,0 +1,22 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-24.04, macos-latest]}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: sudo apt-get update && sudo apt-get install -y libembree-dev ffmpeg
+        if: runner.os == 'Linux'
+      - run: brew install embree ffmpeg
+        if: runner.os == 'macOS'
+      - run: python3 -m pip install numpy pillow
+      - run: ./build.sh
+      - run: python3 tests/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "pictures-${{ matrix.os }}", path: out/tests, include-hidden-files: false}

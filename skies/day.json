@@ -1,0 +1,6 @@
+{
+  "about": "A clear day with a few white clouds.",
+  "bands": [[-90, "#6b6a5e"], [-2, "#a9b3b0"], [0, "#cfe3ee"], [12, "#9ccbe8"], [40, "#5b9bd3"], [90, "#3b74b8"]],
+  "halo": 0.5, "clouds": 0.55, "cloud_light": "#ffffff", "cloud_shade": "#b4c3d9",
+  "sun": {"from": [0.6, -0.45, 0.62], "color": "#fff1dc", "strength": 4, "wide": 0.9}
+}

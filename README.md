@@ -1,4 +1,4 @@
-# filmray
+# filmray: the CPU-only 3D film renderer
 
 **Draws 3D films on an ordinary processor. No graphics card needed.**
 
@@ -92,7 +92,7 @@ have none, and for films where a few hundred good pictures count more than one p
 ## Does it work here?
 
 `python3 tests/run.py` draws a few small pictures and compares them with the expected ones (it needs `pip install pillow`, and tries Blender if it finds it).
-It gives the same pictures with GCC and Clang, and on processors with AVX-512, AVX2 or only SSE2. All of that was tried on Linux; on a Mac it should build, but nobody has tried yet.
+It gives the same pictures with GCC and Clang, and on processors with AVX-512, AVX2 or only SSE2. GitHub runs these tests on Linux and on a Mac (Apple's own chips) after every change. The Blender exporter was only tried on Linux.
 
 ## Licence
 

@@ -114,13 +114,13 @@ def shape(me, mats):
     which = np.empty(tris, "i4"); me.loop_triangles.foreach_get("material_index", which)
     uv = None
     if me.uv_layers.active: uv = np.empty(len(me.loops) * 2, "f4"); me.uv_layers.active.uv.foreach_get("vector", uv); uv = uv.reshape(-1, 2)
+    names = [material(m) for m in mats] or [material(None)]      # first: this also finds out which of them take the mesh's own colours
     colors = None; layer = next((painted[m.name_full] for m in mats if m and m.name_full in painted), None)
     if layer is not None:
         a = me.color_attributes.get(layer) or me.color_attributes.active_color
         if a: c = np.empty(len(a.data) * 4, "f4"); a.data.foreach_get("color", c); c = c.reshape(-1, 4)[:, :3]; colors = c if a.domain == "CORNER" else c[v]
     key = [v[:, None].astype("i8"), np.round(normal * 300).astype("i8")] + ([np.round(uv * 8192).astype("i8")] if uv is not None else []) + ([np.round(colors * 255).astype("i8")] if colors is not None else [])
     _, first, back = np.unique(np.concatenate(key, 1), axis=0, return_index=True, return_inverse=True); back = back.ravel()
-    names = [material(m) for m in mats] or [material(None)]
     return dict(points=co[v[first]], triangles=back[loops].reshape(-1, 3), normals=normal[first], uv=None if uv is None else uv[first], colors=None if colors is None else colors[first],
                 materials=[names[min(max(i, 0), len(names) - 1)] for i in which], vertex=v[first], loop=first, count=(len(me.vertices), len(me.loops)))
 

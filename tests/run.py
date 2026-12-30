@@ -69,6 +69,12 @@ look("ten lamps", hard.scene, 3, "271x483")
 for name, more in (("one thread draws the same", ["3", "--threads", "1"]), ("and so does a frame after others", ["1-3"])):
     run(hard.scene, OUT / name, *more, "--png"); a, b = (np.asarray(Image.open(OUT / f / "00003.png").convert("RGB")).astype(int) for f in ("ten lamps", name)); check(name, (a == b).all(), f"{(a != b).mean() * 100:.3f}% is different")
 
+dim = Film(OUT / "dim", size=(360, 360), frames=1, look={"like": "plain", "grain": 0}, sky={"color": "#141b30"}, sun={"strength": 0})      # a dark ceiling that gets all its light from one small, very bright ball: no squares
+dim.mesh("ceiling", *box((6, 6, .1)), material=dim.material("dark", "#6d7688", rough=.8)); dim.thing("ceiling", at=place((0, 0, 1.6))); dim.mesh("ball", *ball(.14, 4), material=dim.material("white", "#ffffff", rough=.8)); dim.thing("ball", at=place((0, 0, .95)))
+dim.lamp((0, 0, 1.5), "#ffffff", watts=400, radius=.03, aim=(0, 0, -1), angle=50); dim.camera((0, -4.2, .1), (0, .4, 1.6), fov=36); dim.save(); run(dim.scene, OUT / "no squares", 0, "--png")
+q = np.asarray(Image.open(OUT / "no squares/00000.png").convert("L")).astype(float)[:352, :352].reshape(44, 8, 44, 8).mean((1, 3)); q = np.quantile(np.abs(q[1:-1, 1:-1] - (q[1:-1, :-2] + q[1:-1, 2:] + q[:-2, 1:-1] + q[2:, 1:-1]) / 4), .9)
+check("no squares near a small bright thing", q < 2, f"patches differ from those around them by {q:.1f} of 255")
+
 # ---- running it
 
 a = OUT / "running"; r = run(film.scene, a, "0-5", "--size", "96x96", "--part", "1/2"); r2 = run(film.scene, a, "0-5", "--size", "96x96", "--part", "2/2")

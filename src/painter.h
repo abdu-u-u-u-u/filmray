@@ -45,12 +45,13 @@ struct Painter {
 
   Color3 lit; Plane cover;                // the solid things with all the light on them, and how much of a dot they cover
   Color3 sky_, placeHalf, facingHalf; Plane open, deepHalf;      // the light of the sky, at half size
+  Plane luck;                             // and how far off that light may be, because only few of its rays found something bright
   long dotsMany = 0, dotsFew = 0, dotsOne = 0;
 
   Painter(int w, int h, Crew& c, Scene& s, Sky& k, Look& l) : W(w), H(h), BW((w + 3) / 4), BH((h + 3) / 4), crew(c), scene(s), sky(k), look(l) {
     lit.size(W, H); cover.size(W, H);
     const int hw = (W + 1) / 2, hh = (H + 1) / 2;
-    sky_.size(hw + 4, hh + 4); open.size(hw + 4, hh + 4); deepHalf.size(hw + 4, hh + 4); placeHalf.size(hw + 4, hh + 4); facingHalf.size(hw + 4, hh + 4);
+    sky_.size(hw + 4, hh + 4); open.size(hw + 4, hh + 4); luck.size(hw + 4, hh + 4); deepHalf.size(hw + 4, hh + 4); placeHalf.size(hw + 4, hh + 4); facingHalf.size(hw + 4, hh + 4);
     const size_t n = (size_t)BW * BH; first.resize(n); shown.resize(n); brief.resize(n); needs.resize(n); means.resize(n);
   }
 
@@ -452,7 +453,7 @@ struct Painter {
 
   // A patch is 4 x 4 dots of that. First every second one in every second row is worked out, then those in the middle between four of them, then the rest: and where the four around a patch
   // agree, on the same flat surface, it is just their mean. (Dot by dot, because the dots of a patch look different ways, and even() below counts on that)
-  struct Patch { P3 at, way; float light = 0, open = 0, one = 0; bool flat = false; };
+  struct Patch { P3 at, way; float light = 0, open = 0, one = 0, luck = 0; bool flat = false; };
   vector<Patch> patches;
   void skylight() {
     const int w = (W + 1) / 2, h = (H + 1) / 2, PW = (w + 3) / 4, PH = (h + 3) / 4; patches.assign((size_t)PW * PH, Patch());
@@ -460,13 +461,14 @@ struct Painter {
     auto back = [&](Plane& p, int px, int py, const F& v) { for (int j = 0; j < 4 && py * 4 + j < h; j++) memcpy(p.row(py * 4 + j) + px * 4, (const float*)&v + j * 4, 16); };
     auto three = [&](const Color3& c, int px, int py) { return V(four(c.p[0], px, py), four(c.p[1], px, py), four(c.p[2], px, py)); };
     auto mean = [](const F& v) { float s = 0; for (int i = 0; i < N; i++) s += v[i]; return s / N; };
-    auto write = [&](int px, int py, const V& light, const F& clear) {
+    auto write = [&](int px, int py, const V& light, const F& clear, float chance) {
+      back(luck, px, py, all(chance)); patches[(size_t)py * PW + px].luck = chance;
       for (int c = 0; c < 3; c++) back(sky_.p[c], px, py, c == 0 ? light.x : c == 1 ? light.y : light.z);
       back(open, px, py, clear); Patch& q = patches[(size_t)py * PW + px]; q.light = std::sqrt(std::max(0.f, mean(bright(light)))); q.open = mean(clear);
     };
     auto work = [&](int px, int py, Ask& a) {
       const F z = four(deepHalf, px, py); const I on = z < NOTHING * .5f;
-      V sum(0.f); F near_ = all(0);
+      V sum(0.f); F near_ = all(0), squares = all(0); float chance = 0;
       if (any(on)) {
         const V n = three(facingHalf, px, py), P = three(placeHalf, px, py);
         const F side = pick(n.z < 0.f, all(-1), all(1)), i = -1.f / (side + n.z), j = n.x * n.y * i, reach = 1.f / (z * (perDot * 70 * H / 1920));
@@ -478,11 +480,14 @@ struct Painter {
           const I hit = scene.find(r, on, &a.far_); const F far = load(r.ray.tfar);
           V c = pick(hit, V(0.f), sky.see(to, .3f));
           if (any(hit)) { near_ += pick(hit, clamp(1.f - far * reach), all(0)); if (bounce) c += simply(r, hit, P, to, far * .35f, 0, o, a); }
-          sum += c;
+          sum += c; { const F b = bright(c); squares += b * b; }
         }
         sum = sum * (1.f / WAYS); near_ *= 1.f / WAYS;
+        // All its rays together: if only a handful of them brings nearly all the light, as when a small thing nearby is very bright, it is luck how many do. (Else it isn't: they are spread evenly)
+        const float middling = mean(bright(sum)); chance = std::sqrt(std::max(0.f, mean(squares) / WAYS - middling * middling) / (N * WAYS));
+        const float k = std::max(0.f, std::min(1.f, (chance / (middling + 1e-9f) - .30f) / .12f)); chance *= k * k * (3 - 2 * k);
       }
-      write(px, py, sum, 1.f - near_);
+      write(px, py, sum, 1.f - near_, chance);
     };
     crew.each(PH, [&](int py) {
       for (int px = 0; px < PW; px++) {
@@ -509,8 +514,9 @@ struct Painter {
           alike = high - low < high * .06f + .004f && clear - closed_ < .06f;
         }
         if (!alike) { work(px, py, a); continue; }
-        V light(0.f); F clear = all(0); for (auto& d : to) { light += three(sky_, px + d[0], py + d[1]); clear += four(open, px + d[0], py + d[1]); }
-        write(px, py, light * .25f, clear * .25f);
+        V light(0.f); F clear = all(0); float chance = 0; for (auto* e : o) chance += e->luck * .25f;
+        for (auto& d : to) { light += three(sky_, px + d[0], py + d[1]); clear += four(open, px + d[0], py + d[1]); }
+        write(px, py, light * .25f, clear * .25f, chance);
       }
     });
     even(w, h);
@@ -518,8 +524,8 @@ struct Painter {
   // Every dot of a block has looked other ways. The mean of any four neighbours in a row, twice, has looked all 128 ways, so nothing of the pattern is
   // left. Only places on the same surface count
   void even(int w, int h) {
-    static Plane o[4];
-    Plane* p[4] = {&sky_.p[0], &sky_.p[1], &sky_.p[2], &open};
+    static Plane o[5];
+    Plane* p[5] = {&sky_.p[0], &sky_.p[1], &sky_.p[2], &open, &luck};
     for (auto& q : o) q.size(w + 4, h + 4);
     for (int turn = 0; turn < 2; turn++) {
       crew.each((h + 7) / 8, [&](int b) {
@@ -542,26 +548,32 @@ struct Painter {
       });
       for (int c = 0; c < 4; c++) std::swap(o[c].d, p[c]->d);
     }
-    // The same once more with whole blocks, 4 in a row, which makes 2,048 ways. Only blocks that are nearly as bright count, so that small shadows stay sharp
-    for (int turn = 0; turn < 2; turn++) {
+    // The same once more with whole blocks, 4 in a row, which makes 2,048 ways. Only blocks that are nearly as bright count, so that small shadows stay sharp; but if it may be luck that they
+    // aren't, they do count. And where there is luck, a last time over a wider place, or it would stay blotchy
+    std::atomic<bool> lucky{false}; crew.each((h + 7) / 8, [&](int b) { for (int y = b * 8; y < std::min(h, b * 8 + 8); y++) { const float* l = luck.row(y); for (int x = 0; x < w; x += 4) if (l[x] > 0) lucky = true; } });
+    for (int turn = 0; turn < (lucky ? 4 : 2); turn++) {
+      const bool wide = turn > 1; const int step = wide ? 12 : 4; const float same = wide ? 0 : .30f, reach = perDot * (wide ? 36 : 12);
       crew.each((h + 7) / 8, [&](int b) {
         for (int y = b * 8; y < std::min(h, b * 8 + 8); y++) for (int x = 0; x < w; x += 16) {
-          const F z = load(deepHalf.row(y) + x); const V P = placeHalf.at(x, y), n = facingHalf.at(x, y); const F near_ = 1.f / (z * (perDot * 12) + 1e-9f);
-          const F mine = bright(sky_.at(x, y)), close = 1.f / (mine * .30f + 1e-5f); F sum[4] = {}, whole = all(1e-6f);
+          const F z = load(deepHalf.row(y) + x), chance = load(luck.row(y) + x); const V P = placeHalf.at(x, y), n = facingHalf.at(x, y); const F near_ = 1.f / (z * reach + 1e-9f);
+          const F mine = bright(sky_.at(x, y)); F sum[5] = {}, whole = all(1e-6f), beside_ = all(1e-6f);
           for (int k = -2; k <= 2; k++) {
-            int X = x, Y = y; if (turn) Y = std::max(0, std::min(h - 1, y + 4 * k)); else X = x + 4 * k;
+            int X = x, Y = y; if (turn & 1) Y = std::max(0, std::min(h - 1, y + step * k)); else X = x + step * k;
             auto at = [&](const Plane& q) {
               if (X >= 0 && X + 16 <= q.line) return load(q.row(Y) + X);
               F r{}; for (int i = 0; i < N; i++) r[i] = q.row(Y)[std::max(0, std::min(w - 1, X + i))]; return r;
             };
             const V d(at(placeHalf.p[0]) - P.x, at(placeHalf.p[1]) - P.y, at(placeHalf.p[2]) - P.z), c(at(sky_.p[0]), at(sky_.p[1]), at(sky_.p[2])), m(at(facingHalf.p[0]), at(facingHalf.p[1]), at(facingHalf.p[2]));
-            const F weight = pick((at(deepHalf) < NOTHING * .5f) & (size(dot(d, n)) * near_ < 1.f) & (dot(m, n) > .9f), clamp((1.f - size(bright(c) - mine) * close) * 3.f) * (k == 2 || k == -2 ? .5f : 1.f), all(0));
+            const F close = 1.f / (mine * same + (chance + at(luck)) * 3.f + 1e-5f);
+            const F there = pick((at(deepHalf) < NOTHING * .5f) & (size(dot(d, n)) * near_ < 1.f) & (dot(m, n) > .9f), all(k == 2 || k == -2 ? .5f : 1.f), all(0)), weight = there * clamp((1.f - size(bright(c) - mine) * close) * 3.f);
+            beside_ += there; sum[4] += at(luck) * there;      // whoever stands beside a lucky block may have been unlucky
             whole += weight; sum[0] += c.x * weight; sum[1] += c.y * weight; sum[2] += c.z * weight; sum[3] += at(open) * weight;
           }
           for (int c = 0; c < 4; c++) store(o[c].row(y) + x, sum[c] / whole);
+          store(o[4].row(y) + x, sum[4] / beside_);
         }
       });
-      for (int c = 0; c < 4; c++) std::swap(o[c].d, p[c]->d);
+      for (int c = 0; c < 5; c++) std::swap(o[c].d, p[c]->d);
     }
     // Next to a thing's outline there are dots that hold a bit of it, while this half-size picture has only sky there: they take over what is beside them
     static Plane z; z.size(w + 4, h + 4);

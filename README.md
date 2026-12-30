@@ -4,14 +4,14 @@
 
 <img src="docs/lighthouse.webp" width="330" align="right" alt="A small sailing boat passes a lighthouse at dusk">
 
-Each picture of this film (1080 x 1920) took 2 seconds on four processor cores, and all 120 of them 4 minutes. There is no model file behind it:
+Each picture of this film (1080 x 1920) took 0.8 seconds on four processor cores, and all 120 of them 1 minute 40. There is no model file behind it:
 the scene is [a page of Python](examples/lighthouse.py).
 
 - **Any scene.** From Blender, from a model file (.glb, .fbx, .obj, .usd and others), from a few lines of Python, or from any program that can write
   [a simple folder](FORMAT.md).
 - **Clean pictures.** Motion blur, soft shadows, mirrors, light that bounces off walls, see-through things, lamps, skies. There is hardly any noise, so there is no denoiser that could smear things.
 - **Painted or plain.** A look is [a small text file](looks/painted.json) that you can change.
-- **Small.** About 2,200 lines of C++ that are meant to be read. Intel's Embree finds what the rays hit; everything else is here.
+- **Small.** About 2,600 lines of C++ that are meant to be read. Intel's Embree finds what the rays hit; everything else is here.
 - **The method too:** [How to make 3D films fast](METHOD.md), useful with any renderer.
 - **Made for people and for AI agents**, whichever you use: [AGENTS.md](AGENTS.md) tells them how to work with it.
 
@@ -57,16 +57,16 @@ Measured on a rented computer with four cores (Intel Xeon, 2.1 GHz) and no graph
 
 | Scene | Size | Time for a picture |
 | --- | --- | --- |
-| A model on a turntable | 1080 x 1080 | 0.25 s |
-| `examples/hello.py`: a metal ball rolls past a box | 1080 x 1920 | 0.4 s |
-| `examples/room.py`: a room with one lamp | 1080 x 1080 | 0.4 s |
-| `examples/forest.py`: 4,000 trees, 21 million triangles | 1080 x 1080 | 1.0 s |
-| `examples/lighthouse.py`: moving water full of mirrors, the hard case | 1080 x 1920 | 2.0 s |
+| A model on a turntable | 1080 x 1080 | 0.2 s |
+| `examples/hello.py`: a metal ball rolls past a box | 1080 x 1920 | 0.25 s |
+| `examples/room.py`: a room with one lamp | 1080 x 1080 | 0.3 s |
+| `examples/forest.py`: 4,000 trees, 21 million triangles | 1080 x 1080 | 0.8 s |
+| `examples/lighthouse.py`: moving water full of mirrors, the hard case | 1080 x 1920 | 0.8 s |
 
-None of them needed more than 1 GB of memory.
+That is in a film, one picture after the other; the very first one takes a little longer. None of them needed more than 1 GB of memory.
 
-The same Blender scene, 960 x 960, on those four cores: filmray (left) drew it in 0.43 s, and Cycles, Blender's own renderer (right), in 12.9 s with 16 samples and its denoiser.
-With 48 samples and no denoiser Cycles took 20.8 s.
+The same Blender scene, 960 x 960, on those four cores: filmray (left) drew it in 0.32 s, and Cycles, Blender's own renderer (right), in 12.7 s with 16 samples and its denoiser.
+With 48 samples and no denoiser Cycles took 17.5 s.
 
 ![The same scene twice](docs/compare.jpg)
 
@@ -100,4 +100,5 @@ It gives the same pictures with GCC and Clang, and on processors with AVX-512, A
 [stb_image and stb_image_write](https://github.com/nothings/stb) (public domain).
 
 The method stands on the work of others: the GGX model for polished surfaces (Walter and others, 2007) with Karis's short formula for it (2013), Hanika's cure for jagged shadows
-on round things (2021), Shirley and Chiu's even way to fill a disc (1997), and Sobol's numbers (1967).
+on round things (2021), Szekely's energy distance for the spots on a lamp, and Sobol's numbers (1967). Several projects on GitHub showed how to be quicker still:
+[they are listed here](METHOD.md#where-the-ideas-come-from).

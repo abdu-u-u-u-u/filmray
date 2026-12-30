@@ -55,6 +55,20 @@ balls.camera((0, -5, 0), (0, 0, 0), fov=36); balls.save(); look("only moving thi
 a = np.asarray(Image.open(OUT / "only moving things" / "00001.png").convert("RGB")).astype(int)
 check("each of them has its own colour", all(a[150, x].argmax() == c for x, c in ((60, 0), (152, 1), (246, 2))), str([a[150, x].tolist() for x in (60, 152, 246)]))
 
+hard = Film(OUT / "hard", size=(271, 483), frames=6, look="painted", sky="dusk"); t = hard.time      # an odd size, more lamps than are remembered, glass, mirrors, one flag that bends a little and one that whips
+hard.mesh("floor", *box((9, 9, .2)), material=hard.material("floor", "#8a7a66", rough=.15)); hard.thing("floor", at=place((0, 0, -.1)))
+hard.mesh("steel", *ball(.5, 4), material=hard.material("steel", "#e0e0e6", metal=1, rough=.05)); hard.thing("steel", at=place(np.stack([np.sin(t * 9), 0 * t, .5 + 0 * t], 1)))
+hard.mesh("pane", *box((1, .05, 1.4)), material=hard.material("pane", "#c0e0f0", rough=.05, solid=.35)); hard.thing("pane", at=place((.2, -1.1, .75), turn((0, 0, 1), 20)), frames=(1, 4))
+u, v = np.meshgrid(np.linspace(0, 1.4, 24), np.linspace(0, 1, 16), indexing="ij")
+for name, fast, x in (("slow", .4, -1.6), ("quick", 60, .6)):
+    wave = lambda s: np.stack([u, .25 * u * np.sin(4 * u - fast * s), .9 + v], -1).reshape(-1, 3)
+    hard.mesh(name, wave(0), grid(24, 16), material=hard.material(name, "#c2453a", rough=.7), sharp=None); hard.thing(name, at=place((x, .9, 0)), bends=np.array([wave(s) for s in t]))
+for i in range(10): hard.lamp((2 * math.cos(i), 2 * math.sin(i), 1.5 + .1 * i), ["#ffb060", "#60a0ff", "#ffffff"][i % 3], watts=14, radius=.02 + .05 * i)
+hard.camera(np.stack([.5 * t, -5 + 0 * t, 1.6 + 0 * t], 1), (0, 0, .7), fov=40); hard.save()
+look("ten lamps", hard.scene, 3, "271x483")
+for name, more in (("one thread draws the same", ["3", "--threads", "1"]), ("and so does a frame after others", ["1-3"])):
+    run(hard.scene, OUT / name, *more, "--png"); a, b = (np.asarray(Image.open(OUT / f / "00003.png").convert("RGB")).astype(int) for f in ("ten lamps", name)); check(name, (a == b).all(), f"{(a != b).mean() * 100:.3f}% is different")
+
 # ---- running it
 
 a = OUT / "running"; r = run(film.scene, a, "0-5", "--size", "96x96", "--part", "1/2"); r2 = run(film.scene, a, "0-5", "--size", "96x96", "--part", "2/2")

@@ -15,6 +15,17 @@
 #include <embree4/rtcore.h>
 #include <memory>
 
+// Where the camera is, and what it sees: a picture of w x h dots, each perDot wide at a distance of one metre
+struct Eye { P3 right, up, back, at; };
+struct View {
+  Eye eye; float perDot = 1; int w = 1, h = 1;
+  // how many dots of the picture a way from a to b covers; 0 if a isn't in the picture
+  float dots(P3 a, P3 b) const {
+    const P3 d = a - eye.at; const float z = -dot(d, eye.back), one = z * perDot;
+    return z < 1e-3f || std::fabs(dot(d, eye.right)) > one * (w * .5f + 40) || std::fabs(dot(d, eye.up)) > one * (h * .5f + 40) ? 0 : length(b - a) / one;
+  }
+};
+
 enum Sees { CAMERA = 1, LIGHT = 2, MIRROR = 4, EVERYTHING = 7 };      // who may see a thing
 
 struct Material {
@@ -52,7 +63,9 @@ struct Thing {
   bool here = true;
   float scale = 1;
   vector<Matrix> poses{1}, facings{1};        // where it is at evenly spread moments: one if it stands still
+  Matrix halfway;                             // and at the middle one
   vector<P3> points[3], normals[3];           // of something that bends: when the shutter opens, when it closes, and in the middle
+  bool frozen = false;                        // it bends so little that a few frozen copies are as good as a tree with motion in it
   int middle() const { return poses.size() > 1 ? 2 : 0; }
 
   Matrix pose(float time) const { return at_(poses, time); }
@@ -72,6 +85,8 @@ struct Body {
   vector<int> things;
   bool bends = false, planted = false, plantedMiddle = false;
   RTCGeometry geometry = nullptr, middle = nullptr;
+  static constexpr int MOMENTS = 4;                    // the time the shutter is open in four parts. A thing that bends a little has a frozen copy for each
+  RTCGeometry copies[MOMENTS] = {}; vector<P3> frozen[MOMENTS]; bool plantedCopies = false;
 };
 
 // Sixteen places that rays have hit
@@ -87,8 +102,9 @@ struct Spot {
 
 struct Scene {
   RTCDevice device = nullptr;
-  RTCScene trees[4] = {};           // what stands still, what moves as it is, what bends, and what bends at the middle moment
-  bool used[4] = {};
+  static constexpr int MOMENTS = Body::MOMENTS, TREES = 4 + MOMENTS;
+  RTCScene trees[TREES] = {};       // what stands still, what moves as it is, what bends (with the motion in it), what bends at the middle moment, and frozen copies of that at others
+  bool used[TREES] = {};
   int width = 16;                   // how many rays Embree follows together on this processor
   bool anyMotion = false, anyBending = false;      // does anything move, or bend, while the shutter is open?
   bool anySeeThrough = false;
@@ -240,7 +256,8 @@ struct Scene {
     // Embree reads 16 bytes for every point of 12, so there must be something behind the last one
     for (auto& m : meshes) m->points.reserve(m->points.size() + 2);
     for (auto& s : trees) s = rtcNewScene(device);
-    for (int i : {1, 2, 3}) { rtcSetSceneFlags(trees[i], RTC_SCENE_FLAG_DYNAMIC); rtcSetSceneBuildQuality(trees[i], RTC_BUILD_QUALITY_MEDIUM); }
+    // (Low quality is only what Embree calls it: every thing gets a good tree of its own, with a small one above them. Only then can the tree of a thing be adjusted instead of built anew)
+    for (int i = 1; i < TREES; i++) { rtcSetSceneFlags(trees[i], RTC_SCENE_FLAG_DYNAMIC); rtcSetSceneBuildQuality(trees[i], i < 3 ? RTC_BUILD_QUALITY_MEDIUM : RTC_BUILD_QUALITY_LOW); }
     for (auto& m : meshes) anySeeThrough |= m->seeThrough;
     rtcSetSceneBuildQuality(trees[0], !anySeeThrough ? RTC_BUILD_QUALITY_HIGH : RTC_BUILD_QUALITY_MEDIUM);      // the best trees may show a triangle twice, and see-through ones would then count double
     bodies.resize(1);                                   // number 0: everything that stands still
@@ -257,7 +274,8 @@ struct Scene {
       if (t.bends) {
         for (int k = 0; k < 3; k++) t.points[k].resize(m.points.size() + 2), t.normals[k].resize(m.points.size());
         Body b; b.things = {(int)i}; b.bends = true; b.geometry = trianglesOf(m, t.points, 1); b.middle = trianglesOf(m, t.points + 2, 1);
-        rtcSetGeometryMask(b.geometry, t.sees); rtcSetGeometryMask(b.middle, t.sees); bodies.push_back(b);
+        for (int k = 0; k < MOMENTS; k++) { b.frozen[k].resize(m.points.size() + 2); b.copies[k] = trianglesOf(m, &b.frozen[k], 1); rtcSetGeometryMask(b.copies[k], t.sees); }
+        rtcSetGeometryMask(b.geometry, t.sees); rtcSetGeometryMask(b.middle, t.sees); bodies.push_back(std::move(b));
         continue;
       }
       // does it move just as something else does? Then they are parts of one body
@@ -279,7 +297,7 @@ struct Scene {
       b.geometry = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_INSTANCE);
       rtcSetGeometryInstancedScene(b.geometry, tree); rtcSetGeometryTransform(b.geometry, 0, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, t.at.m);
       rtcSetGeometryMask(b.geometry, b.things.size() > 1 ? (int)EVERYTHING : t.sees);
-      for (int i : b.things) { Thing& o = things[i]; o.scale = std::max(t.at.scale(), 1e-20f); o.poses[0] = t.at; o.facings[0] = t.at.facing(); }
+      for (int i : b.things) { Thing& o = things[i]; o.scale = std::max(t.at.scale(), 1e-20f); o.poses[0] = o.halfway = t.at; o.facings[0] = t.at.facing(); }
       if (t.still()) { rtcCommitGeometry(b.geometry); rtcAttachGeometryByID(trees[0], b.geometry, (unsigned)(behindThings() + k)); used[0] = b.planted = true; }
     }
     rtcCommitScene(trees[0]);
@@ -287,46 +305,58 @@ struct Scene {
 
   // ---- one frame: where everything is while the shutter is open. other: the frame that says how things move on, open: how far towards it
 
-  void frame(int f, int other, float open, Crew& crew) {
-    anyMotion = used[1] = used[2] = used[3] = false;
-    bool changed[4] = {}; anyBending = false;
+  void frame(int f, int other, float open, Crew& crew, const View& view) {
+    anyMotion = anyBending = false; for (int i = 1; i < TREES; i++) used[i] = false;
+    bool changed[TREES] = {};
     for (size_t k = 1; k < bodies.size(); k++) {
       Body& b = bodies[k]; Thing& t = things[b.things[0]];
       if (t.still()) continue;
-      const int tree = b.bends ? 2 : 1;
       t.here = f >= t.from && f <= t.to;
-      if (b.planted && !t.here) { rtcDetachGeometry(trees[tree], (unsigned)k); b.planted = false; changed[tree] = true; }
-      if (b.plantedMiddle && !t.here) { rtcDetachGeometry(trees[3], (unsigned)k); b.plantedMiddle = false; changed[3] = true; }
-      if (!t.here) continue;
-      used[tree] = changed[tree] = true;
       const int g = other >= t.from && other <= t.to ? other : f;
       const Matrix now = t.moves ? Matrix::from(t.moves + (size_t)f * 12) : t.at, then = t.moves ? Matrix::from(t.moves + (size_t)g * 12) : t.at;
       vector<Matrix> way{now};
-      if (g != f && !now.same(then)) {
+      if (t.here && g != f && !now.same(then)) {
         const Pose a(now), c(then);
         const int steps = std::min(16, 1 + (int)(a.angleTo(c) * std::fabs(open) / .12f));      // what turns far gets more moments on its way
         for (int i = 1; i <= steps; i++) way.push_back(between(a, c, open * i / steps));
         anyMotion = true;
       }
-      if (b.bends) {
-        bend(t, b, f, g, open, way.front(), way.back(), crew);
-        rtcCommitGeometry(b.middle);
-        if (!b.plantedMiddle) rtcAttachGeometryByID(trees[3], b.middle, (unsigned)k);
-        b.plantedMiddle = used[3] = changed[3] = true;
+      if (b.bends) {      // it is planted by the number of its thing, as in the still tree
+        const unsigned id = (unsigned)b.things[0];
+        if (t.here) bend(t, b, f, g, open, way.front(), way.back(), crew, view);
+        const bool motion = t.here && t.poses.size() > 1;
+        auto plant = [&](int tree, RTCGeometry g_, bool& planted, bool wanted) {
+          // in the next frame of a film things are nearly where they were: then it is enough to adjust the tree, which is ten times quicker than to build it. Now and then it is built anew
+          rtcSetGeometryBuildQuality(g_, planted && f == last + 1 && f % 16 && tree != 2 ? RTC_BUILD_QUALITY_REFIT : RTC_BUILD_QUALITY_MEDIUM);
+          if (wanted) rtcCommitGeometry(g_);
+          if (wanted && !planted) rtcAttachGeometryByID(trees[tree], g_, id);
+          if (!wanted && planted) rtcDetachGeometry(trees[tree], id);
+          changed[tree] |= wanted || planted; used[tree] |= wanted;
+        };
+        plant(3, b.middle, b.plantedMiddle, t.here); b.plantedMiddle = t.here;
+        plant(2, b.geometry, b.planted, motion && !t.frozen); b.planted = motion && !t.frozen;
+        for (int m = 0; m < MOMENTS; m++) plant(4 + m, b.copies[m], b.plantedCopies, t.here && !b.planted);      // (what doesn't move at all is in there too, so that a ray needs to look at one tree less)
+        b.plantedCopies = t.here && !b.planted;
+        anyBending |= motion;
+        continue;
       }
-      else {
-        vector<Matrix> facings; for (auto& m : way) facings.push_back(m.facing());
-        for (int i : b.things) { Thing& o = things[i]; o.here = true; o.poses = way; o.facings = facings; o.scale = std::max(now.scale(), 1e-20f); }
-        rtcSetGeometryTimeStepCount(b.geometry, (unsigned)way.size());
-        for (size_t i = 0; i < way.size(); i++) rtcSetGeometryTransform(b.geometry, (unsigned)i, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, way[i].m);
-      }
+      if (b.planted && !t.here) { rtcDetachGeometry(trees[1], (unsigned)k); b.planted = false; changed[1] = true; }
+      if (!t.here) continue;
+      used[1] = changed[1] = true;
+      vector<Matrix> facings; for (auto& m : way) facings.push_back(m.facing());
+      for (int i : b.things) { Thing& o = things[i]; o.here = true; o.poses = way; o.facings = facings; o.halfway = o.pose(.5f); o.scale = std::max(now.scale(), 1e-20f); }
+      rtcSetGeometryTimeStepCount(b.geometry, (unsigned)way.size());
+      for (size_t i = 0; i < way.size(); i++) rtcSetGeometryTransform(b.geometry, (unsigned)i, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, way[i].m);
       rtcCommitGeometry(b.geometry);
-      if (!b.planted) rtcAttachGeometryByID(trees[tree], b.geometry, (unsigned)k);
+      if (!b.planted) rtcAttachGeometryByID(trees[1], b.geometry, (unsigned)k);
       b.planted = true;
     }
-    for (int i : {1, 2, 3}) if (changed[i] && (i != 2 || anyBending)) rtcCommitScene(trees[i]);
+    if (!anyBending) for (int i = 4; i < TREES; i++) changed[i] = used[i] = false;      // nothing bends while the shutter is open: the tree of the middle moment will do for all
+    for (int i = 1; i < TREES; i++) if (changed[i]) rtcCommitScene(trees[i]);
+    last = f;
   }
-  void bend(Thing& t, Body& body, int f, int g, float open, const Matrix& now, const Matrix& then, Crew& crew) {
+  int last = -2;                    // the frame before this one
+  void bend(Thing& t, Body& body, int f, int g, float open, const Matrix& now, const Matrix& then, Crew& crew, const View& view) {
     Mesh& m = *meshes[t.mesh];
     const size_t n = m.points.size();
     const P3 *a = (const P3*)t.bends + f * n, *b = (const P3*)t.bends + g * n;
@@ -334,32 +364,40 @@ struct Scene {
     const int moments = g == f ? 1 : 2, part = 4096;
     t.poses.assign(moments, Matrix());      // two of them: it changes while the shutter is open
     t.facings.assign(moments, Matrix());
+    std::mutex lock; float far = 0;
     crew.each((int)((n + part - 1) / part), [&](int k) {
+      float most = 0;
       for (size_t i = (size_t)k * part; i < std::min(n, (size_t)(k + 1) * part); i++) {
         t.points[0][i] = now.point(a[i]);
-        if (moments == 2) { t.points[1][i] = then.point(mix(a[i], b[i], open)); t.points[2][i] = (t.points[0][i] + t.points[1][i]) * .5f; }
+        if (moments == 2) { t.points[1][i] = then.point(mix(a[i], b[i], open)); t.points[2][i] = (t.points[0][i] + t.points[1][i]) * .5f; most = std::max(most, view.dots(t.points[0][i], t.points[1][i])); }
         if (!t.bendNormals) continue;
         const int16_t *p = t.bendNormals + (f * n + i) * 3, *q = t.bendNormals + (g * n + i) * 3;
         const P3 na{(float)p[0], (float)p[1], (float)p[2]}, nb{(float)q[0], (float)q[1], (float)q[2]};
         t.normals[0][i] = unit(fa.turn(na));
         if (moments == 2) { t.normals[1][i] = unit(fb.turn(mix(na, nb, open))); t.normals[2][i] = (t.normals[0][i] + t.normals[1][i]) * .5f; }
       }
+      std::lock_guard<std::mutex> l(lock); far = std::max(far, most);
+    });
+    t.frozen = moments == 2 && far < 10;      // none of its points moves more than ten dots: then the nearest frozen copy is never more than about one dot away
+    if (t.frozen || moments == 1) crew.each((int)((n + part - 1) / part), [&](int k) {
+      for (int m = 0; m < MOMENTS; m++) for (size_t i = (size_t)k * part; i < std::min(n, (size_t)(k + 1) * part); i++) body.frozen[m][i] = moments == 1 ? t.points[0][i] : mix(t.points[0][i], t.points[1][i], (m + .5f) / MOMENTS);
     });
     if (!t.bendNormals) for (int k = 0; k < (moments == 2 ? 3 : 1); k++) { t.points[k].resize(n); t.normals[k] = roundNormals(t.points[k], m.corners); t.points[k].resize(n + 2); }
-    auto give = [&](RTCGeometry to, int slot, const vector<P3>& points) {
-      rtcSetSharedGeometryBuffer(to, RTC_BUFFER_TYPE_VERTEX, slot, RTC_FORMAT_FLOAT3, points.data(), 0, sizeof(P3), n);
+    auto give = [&](RTCGeometry to, int slot, const vector<P3>& points) {      // (only what is new to Embree: or it would build the tree anew)
+      if (rtcGetGeometryBufferData(to, RTC_BUFFER_TYPE_VERTEX, slot) != points.data()) rtcSetSharedGeometryBuffer(to, RTC_BUFFER_TYPE_VERTEX, slot, RTC_FORMAT_FLOAT3, points.data(), 0, sizeof(P3), n);
       rtcUpdateGeometryBuffer(to, RTC_BUFFER_TYPE_VERTEX, slot);
     };
     rtcSetGeometryTimeStepCount(body.geometry, moments);
     for (int k = 0; k < moments; k++) give(body.geometry, k, t.points[k]);
     give(body.middle, 0, t.points[t.middle()]);
-    anyMotion |= moments == 2; anyBending |= moments == 2;
+    if (t.frozen || moments == 1) for (int m = 0; m < MOMENTS; m++) give(body.copies[m], 0, body.frozen[m]);
+    anyMotion |= moments == 2;
   }
 
   // ---- what a ray hits
 
-  // The number of the thing that was hit. In the still tree a geometry has the number of its thing, and a copy that of its body behind all things;
-  // in the other two everything has the number of its body
+  // The number of the thing that was hit. A geometry has the number of its thing. What is turned into place as it is searched has that of its body, and in the still tree
+  // those begin behind all things
   uint32_t behindThings() const { return (uint32_t)things.size() + 1; }      // there can be one body more than there are things
   uint32_t thingAt(const RTCHit16& h, int i) const {
     const uint32_t body = h.instID[0][i], part = h.geomID[i];
@@ -400,7 +438,7 @@ struct Scene {
     Light& l = *(Light*)a->context;
     for (unsigned i = 0; i < a->N; i++) {
       if (a->valid[i] != -1) continue;
-      float& s = l.strength[RTCRayN_id(a->ray, a->N, i) & 15];
+      float& s = l.strength[RTCRayN_id(a->ray, a->N, i)];
       s *= 1 - m.scene->solidAt(m, RTCHitN_primID(a->hit, a->N, i), RTCHitN_u(a->hit, a->N, i), RTCHitN_v(a->hit, a->N, i));
       if (s > .004f) a->valid[i] = 0;
     }
@@ -433,28 +471,28 @@ struct Scene {
   }
 
   static I load_(const uint32_t* p) { I a; memcpy(&a, p, sizeof a); return a; }
-  static void aim(RTCRay16& r, const V& from, const V& way, const F& far, const F& time, int sees, int sample) {
+  static void aim(RTCRay16& r, const V& from, const V& way, const F& far, const F& time, int sees, const I& lot) {
     store(r.org_x, from.x); store(r.org_y, from.y); store(r.org_z, from.z);
     store(r.dir_x, way.x); store(r.dir_y, way.y); store(r.dir_z, way.z);
     store(r.tnear, all(0)); store(r.tfar, far); store(r.time, time);
-    for (int i = 0; i < N; i++) { r.mask[i] = sees; r.id[i] = i + 16 * sample; r.flags[i] = 0; }
+    const I see = allInt(sees), none{}; memcpy(r.mask, &see, 64); memcpy(r.id, &lot, 64); memcpy(r.flags, &none, 64);
   }
-  // The first thing on the way. Answers where there is one. eye: a ray from the camera, not one of light or from a mirror
-  I find(RTCRayHit16& r, I on, RTCIntersectArguments* a, bool eye = false) const {
-    for (int i = 0; i < N; i++) r.hit.geomID[i] = r.hit.instID[0][i] = RTC_INVALID_GEOMETRY_ID;
+  // The first thing on the way. Answers where there is one. moment: for a ray from the eye, in which part of the time the shutter is open it goes; -1 for all others
+  I find(RTCRayHit16& r, I on, RTCIntersectArguments* a, int moment = -1) const {
+    const I none = allInt((int)RTC_INVALID_GEOMETRY_ID);
+    memcpy(r.hit.geomID, &none, 64); memcpy(r.hit.instID[0], &none, 64);
     if (used[0]) nearest(trees[0], on, r, a);
     if (used[1]) nearest(trees[1], on, r, a);
-    if (used[2]) {      // here the number of a geometry is that of a body: say the thing's number instead, as the still tree does
+    const bool late = moment >= 0 && anyBending; const int one = late ? 4 + moment : 3;
+    if (used[one] || (late && used[2])) {      // (Embree leaves the number of the body as it was if the new hit has none: so note what there was, and see what is new)
       const I part = load_(r.hit.geomID), body = load_(r.hit.instID[0]);
-      for (int i = 0; i < N; i++) r.hit.geomID[i] = RTC_INVALID_GEOMETRY_ID;
-      nearest(trees[eye && anyBending ? 2 : 3], on, r, a);
-      for (int i = 0; i < N; i++) {
-        if (r.hit.geomID[i] != RTC_INVALID_GEOMETRY_ID) r.hit.geomID[i] = bodies[r.hit.geomID[i]].things[0], r.hit.instID[0][i] = RTC_INVALID_GEOMETRY_ID;
-        else r.hit.geomID[i] = part[i], r.hit.instID[0][i] = body[i];
-      }
+      memcpy(r.hit.geomID, &none, 64);
+      if (used[one]) nearest(trees[one], on, r, a);
+      if (late && used[2]) nearest(trees[2], on, r, a);
+      const I now = load_(r.hit.geomID), fresh = now != none, g = pick(fresh, now, part), i = pick(fresh, none, body);
+      memcpy(r.hit.geomID, &g, 64); memcpy(r.hit.instID[0], &i, 64);
     }
-    I hit; for (int i = 0; i < N; i++) hit[i] = on[i] && r.hit.geomID[i] != RTC_INVALID_GEOMETRY_ID ? -1 : 0;
-    return hit;
+    return on & (load_(r.hit.geomID) != none);
   }
   // How much of the light gets through: 1 if nothing is on the way
   F through(RTCRay16& r, I on, RTCOccludedArguments* a) const {
@@ -478,8 +516,8 @@ struct Scene {
       const uint32_t id = thingAt(r.hit, i), tri = r.hit.primID[i];
       const Thing& t = things[id]; const Mesh& m = *meshes[t.mesh];
       const uint32_t* c = &m.corners[tri * 3];
-      const float u = r.hit.u[i], v = r.hit.v[i], w[3] = {1 - u - v, u, v}, when = time[i];
-      const bool moving = t.poses.size() > 1, bent = t.bends != nullptr;
+      const float u = r.hit.u[i], v = r.hit.v[i], w[3] = {1 - u - v, u, v};
+      const bool moving = t.poses.size() > 1, bent = t.bends != nullptr; const float when = t.frozen ? (std::min(MOMENTS - 1, (int)(time[i] * MOMENTS)) + .5f) / MOMENTS : time[i];
       P3 p[3], q[3];
       for (int k = 0; k < 3; k++) {
         if (!bent) p[k] = m.points[c[k]], q[k] = m.normals[c[k]];

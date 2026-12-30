@@ -145,11 +145,7 @@ struct Finish {
           }
           c = c * (1.f - cover);
         }
-        if (any(cover > 0.f)) {
-          I once{}; for (int i = 0; i < N; i++) once[i] = p.done[(size_t)(y / 4) * p.BW + std::min((x + i) / 4, p.BW - 1)] > 1 ? 0 : -1;
-          const V lit = p.lit.at(x, y);
-          c += any(once) ? pick(once, p.inLight(lit, p.fill.at(x, y), toInt(counting((float)x)), allInt(y), load(p.deep.row(y) + x)), lit) : lit;
-        }
+        c += p.lit.at(x, y);
         picture.put(x, y, c);
       } }
     });

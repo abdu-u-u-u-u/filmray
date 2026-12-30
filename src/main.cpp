@@ -164,14 +164,14 @@ int main(int argc, char** argv) {
     const float *a = camera + (size_t)f * 13, *b = camera + (size_t)other * 13;
     const Matrix now = Matrix::from(a), then = other == f ? now : between(Pose(now), Pose(Matrix::from(b)), go);
     auto eye = [](const Matrix& m) { return Eye{unit(m.column(0)), unit(m.column(1)), unit(m.column(2)), m.place()}; };
-    watch("moving things", [&] { scene.frame(f, other, go, crew); });
     painter.aim(eye(now), eye(then), std::tan(std::max(.1f, std::min(170.f, a[12])) * (float)M_PI / 360));
+    watch("moving things", [&] { scene.frame(f, other, go, crew, {painter.middle, painter.perDot, W, H}); });
     painter.draw(watch); finish.draw(f, watch);
     watch("waiting for the disk", [&] { writer.add(file, finish.dots); });
     painter.lamps = kept;
     drawn++; const double ms = since(t0); total += ms;
-    const double all = painter.blocksMany + painter.blocksFew + painter.blocksOne;
-    printf("frame %d: %.0f ms (one ray a dot %.0f%%, a few %.0f%%, many %.0f%%)\n", f, ms, 100 * painter.blocksOne / all, 100 * painter.blocksFew / all, 100 * painter.blocksMany / all); fflush(stdout);
+    const double all = (double)painter.dotsMany + painter.dotsFew + painter.dotsOne;
+    printf("frame %d: %.0f ms (one ray for %.0f%% of the dots, a few for %.0f%%, many for %.0f%%)\n", f, ms, 100 * painter.dotsOne / all, 100 * painter.dotsFew / all, 100 * painter.dotsMany / all); fflush(stdout);
   }
   if (there) printf("%d were there already\n", there);
   if (drawn) { printf("%d pictures, %.0f ms each\n", drawn, total / drawn); if (timing) for (auto& k : order) printf("  %-22s %6.1f ms\n", k.c_str(), spent[k] / drawn); }

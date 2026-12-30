@@ -50,3 +50,4 @@ If a step fails, read its message: it says what is missing. Don't replace filmra
 | `src/finish.h` | the sky behind things, glow, beams, tones, grain |
 | `src/sky.h`, `src/look.h` | skies and looks |
 | `src/simd.h`, `src/matrix.h`, `src/files.h`, `src/crew.h` | sixteen numbers at once, places, files, threads |
+| `tools/spots.py` | works out the spots on a lamp that soft shadows need |

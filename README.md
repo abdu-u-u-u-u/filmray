@@ -66,6 +66,7 @@ Measured on a rented computer with four cores (Intel Xeon, 2.1 GHz) and no graph
 That is in a film, one picture after the other; the very first one takes a little longer. None of them needed more than 1 GB of memory.
 
 filmray is for computers without a good graphics card, and for films where a few hundred good pictures count more than one perfect one.
+How it does next to Blender's own renderer and another ray tracer: [comparisons](docs/COMPARISONS.md).
 
 **Why it is fast,** in one sentence: it sends one ray into every dot, sees where neighbours differ, and spends the other rays only there. [The rest of the story](METHOD.md#2-why-this-renderer-is-quick).
 

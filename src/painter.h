@@ -769,6 +769,32 @@ struct Painter {
     return r;
   }
 
+  // Beside the edge of a soft shadow a place can still see a little of a light although none of the first rays has. So on the dark side every ray looks for itself in the next block too, or the dark
+  // part would end in steps. Is it a soft one? The sixteen dots of a block look at sixteen spots of the light: at a soft edge lit and dark ones are in a jumble, and some row or column of dots changes
+  // twice. A sharp edge divides them neatly. Only if hardly any dot is lit that can't be told; then lamps, which are near, are taken for soft and the sun isn't
+  static bool jumbled(const F& sees, bool isLamp) {
+    const int b = bits(sees > .5f), r = (b ^ b >> 1) & 0x7777, c = (b ^ b >> 4) & 0x0fff;
+    return (r & r >> 1 & 0x3333) | (r & r >> 2 & 0x1111) | (c & c >> 4) | (c & c >> 8) || (isLamp && __builtin_popcount(b) < 4);
+  }
+  void darkSide() {
+    vector<uint32_t> more(needs.size()); vector<uint8_t> dusk(needs.size());
+    blocks([&](int bx, int by, size_t id, Ask&) {
+      const Sides at = sides(bx, by); uint32_t soft = 0; bool deep = false;
+      for (int d = 0; d < 4; d++) {
+        const size_t o = at.there[d] ? id + at.step[d] : id; const uint32_t ask = needs[o].ask & ~needs[id].ask; uint32_t s = 0;
+        if (ask & SUN && jumbled(first[o].sun, false)) s |= SUN;
+        for (int j = 0; j < remembered; j++) if (ask & LAMP << j && jumbled(lampSeen[o * remembered + j], true)) s |= LAMP << j;
+        soft |= s; deep |= s && needs[o].dusk;
+      }
+      if (!soft) return;
+      const F least = all(SLIGHT * .7f);
+      if (soft & SUN && any(first[id].facesSun & (first[id].sun < .5f) & (brief[id].sunWorth > least))) more[id] |= SUN;
+      for (int j = 0; j < remembered; j++) { const size_t e = id * remembered + j; if (soft & LAMP << j && any((lampSeen[e] >= 0.f) & (lampSeen[e] < .5f) & (lampWorth[e] > least))) more[id] |= LAMP << j; }
+      dusk[id] = deep && more[id];
+    });
+    for (size_t i = 0; i < needs.size(); i++) if (more[i]) { needs[i].ask |= more[i]; needs[i].rays = std::max(needs[i].rays, few); needs[i].dusk |= dusk[i]; }
+  }
+
   vector<uint8_t> done, torn; vector<uint16_t> odd, very;      // done: rays for every dot of a block. odd: which of its dots their few rays disagree about, very: and a lot. torn: some of those rays see
                                                                // the sun and some don't
   struct Mean { F shown, tint, covers; }; vector<Mean> means;      // of those few rays
@@ -968,6 +994,7 @@ struct Painter {
     watch("mirrors", [&] { crew.each(BH, [&](int by) { static thread_local Ask a; settle(by, a); }); });
     watch("a few more rays", [&] {
       blocks([&](int bx, int by, size_t id, Ask&) { needs[id] = need(bx, by); }); settled = true;
+      if (!full) darkSide();
       if (moves) reachOut();
       if (full) for (Need& n : needs) n.rays = few;
       blocks([&](int bx, int by, size_t id, Ask& a) { if (needs[id].rays > 1) fewRays(bx, by, a); });

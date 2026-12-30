@@ -86,6 +86,7 @@ If you build something like this, these cost us the most time. None of them look
 | Teeth on the edges of moving things | where in the dot a ray went and when it went came from the same numbers. They must have nothing to do with each other |
 | Soft shadows like newsprint | every dot looked at its own spots of the lamp. The mean over 4 x 4 dots, taken only at such edges and only of dots that are nearly alike, is smooth |
 | Soft shadows a little too narrow | the 16 spots crowded towards the middle of the lamp (`tools/spots.py` finds better ones). Compare with a picture of 64 rays for every dot, eight times as strong: then it shows as two rings |
+| The dark part of a soft shadow ends in little steps | next to its edge, none of the first rays had seen the lamp, so the further ones took "dark" for known. On the dark side of a soft edge every ray must look for itself in the next block too. We found this one only by enlarging a shadow three times and raising the contrast |
 | The same, but only in the dark | contrast was compared as amounts of light and not as the eye sees it, so dark shadows never got enough rays |
 | Speckles on water and at shadows' edges | paint was used again in places where it differed. When in doubt, paint anew |
 | Blocky seams in mirrors | dots with one ray and dots with more got the light in the mirror from two different sources. Whatever is quicker must be used for all rays, also the first |

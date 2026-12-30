@@ -1,5 +1,4 @@
-"""Makes a small Blender file with one of everything the exporter knows: blender -b -P tests/make_blend.py -- out/test.blend [out/cycles.png <frame>]
-With the last two it also draws that frame with Cycles, Blender's own renderer, to compare."""
+"""Makes a small Blender file with one of everything the exporter knows: blender -b -P tests/make_blend.py -- out/test.blend"""
 import bpy, math, sys
 import numpy as np
 words = sys.argv[sys.argv.index("--") + 1:]
@@ -51,5 +50,3 @@ w = D.worlds.new("world"); s.world = w; w.use_nodes = True; w.node_tree.nodes["B
 cam = D.objects.new("eye", D.cameras.new("eye")); link(cam); s.camera = cam; cam.data.lens = 40; aim = D.objects.new("aim", None); aim.location = (.1, 0, .75); link(aim); c = cam.constraints.new("TRACK_TO"); c.target = aim
 for f, at in ((1, (1.2, -7.6, 3.0)), (24, (2.6, -7.0, 2.6))): cam.location = at; cam.keyframe_insert("location", frame=f)
 bpy.ops.wm.save_as_mainfile(filepath=words[0])
-if len(words) > 1:
-    s.frame_set(int(words[2])); s.render.engine = "CYCLES"; s.cycles.samples = 48; s.cycles.use_denoising = False; s.view_settings.view_transform = "Standard"; s.render.use_motion_blur = True; s.render.filepath = words[1]; s.render.image_settings.file_format = "PNG"; bpy.ops.render.render(write_still=True)

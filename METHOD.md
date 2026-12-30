@@ -66,7 +66,7 @@ Most of them are older than this renderer. These projects showed how to do them,
 | [NVIDIA NRD](https://github.com/NVIDIA-RTX/NRD) | to keep a surface's colour apart from the light on it |
 | [kajiya](https://github.com/EmbarkStudios/kajiya/blob/main/docs/gi-overview.md), [cinnabar](https://github.com/aszecsei/cinnabar/issues/739) | that light which bounces can use what is already in the picture |
 | [umbra](https://github.com/sergioffpc/umbra/issues/1208) | why trees with motion in them are slow |
-| [Rattle's ray tracer](https://github.com/anthropics/rattle/tree/main/rattle/examples/ray_tracer) | to send the rays of many paths together, always sixteen or none. And its scenes, with their very wide shadows, showed us a fault of ours |
+| [Rattle's ray tracer](https://github.com/anthropics/rattle/tree/main/rattle/examples/ray_tracer) | to send the rays of many paths together, always sixteen or none |
 | [AMD's hybrid shadows](https://github.com/GPUOpen-Effects/Hybrid-Shadows) and [shadow denoiser](https://github.com/GPUOpen-Effects/FidelityFX-Denoiser) | to sort places into lit, dark and "ask", and to smooth only the last |
 
 ### What we tried and dropped
@@ -76,7 +76,6 @@ Most of them are older than this renderer. These projects showed how to do them,
 | The coherent flag for shadows and mirrors too | up to a quarter slower |
 | Packets of 8 or 4, or single rays, for rays that spread | 1 to 34% slower |
 | Other kinds of trees in Embree | the default was the quickest |
-| Another compiler, or one that learns from a test run | 1 to 4%: not worth the trouble |
 | To ask for only one light where light bounces, drawn by lot | 7 to 14% quicker in the two heaviest scenes, but dark corners got blotchy |
 | Half the rays for the light of the sky where there is much detail | 3 to 4% quicker, and grainy |
 
@@ -88,7 +87,7 @@ If you build something like this, these cost us the most time. None of them look
 | --- | --- |
 | Teeth on the edges of moving things | where in the dot a ray went and when it went came from the same numbers. They must have nothing to do with each other |
 | Soft shadows like newsprint | every dot looked at its own spots of the lamp. The mean over 4 x 4 dots, taken only at such edges and only of dots that are nearly alike, is smooth |
-| The same newsprint again, in the darkest part of very wide shadows, and in every mirror | we evened out the colour, and only between dots that were nearly alike. But in the dark one ray more or less is a large step, so just the worst dots were left out, and mirrors had been forgotten. Even out the share of the light that arrives instead, and let two dots differ by as much as chance can bring with that many rays. Racing filmray against Rattle's ray tracer showed us this one |
+| The same newsprint again, in the darkest part of very wide shadows, and in every mirror | we evened out the colour, and only between dots that were nearly alike. But in the dark one ray more or less is a large step, so just the worst dots were left out, and mirrors had been forgotten. Even out the share of the light that arrives instead, and let two dots differ by as much as chance can bring with that many rays. |
 | Soft shadows a little too narrow | the 16 spots crowded towards the middle of the lamp (`tools/spots.py` finds better ones). Compare with a picture of 64 rays for every dot, eight times as strong: then it shows as two rings |
 | The dark part of a soft shadow ends in little steps | next to its edge, none of the first rays had seen the lamp, so the further ones took "dark" for known. On the dark side of a soft edge every ray must look for itself in the next block too. We found this one only by enlarging a shadow three times and raising the contrast |
 | The same, but only in the dark | contrast was compared as amounts of light and not as the eye sees it, so dark shadows never got enough rays |

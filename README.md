@@ -65,13 +65,7 @@ Measured on a rented computer with four cores (Intel Xeon, 2.1 GHz) and no graph
 
 That is in a film, one picture after the other; the very first one takes a little longer. None of them needed more than 1 GB of memory.
 
-The same Blender scene, 960 x 960, on those four cores: filmray (left) drew it in 0.32 s, and Cycles, Blender's own renderer (right), in 12.7 s with 16 samples and its denoiser.
-With 48 samples and no denoiser Cycles took 17.5 s.
-
-![The same scene twice](docs/compare.jpg)
-
-Cycles is the more exact of the two, and it can do much more. If you have a good graphics card, use it: Blender's own renderers are quick there. filmray is for all the computers that
-have none, and for films where a few hundred good pictures count more than one perfect one.
+filmray is for computers without a good graphics card, and for films where a few hundred good pictures count more than one perfect one.
 
 **Why it is fast,** in one sentence: it sends one ray into every dot, sees where neighbours differ, and spends the other rays only there. [The rest of the story](METHOD.md#2-why-this-renderer-is-quick).
 

@@ -4,14 +4,14 @@
 
 <img src="docs/lighthouse.webp" width="330" align="right" alt="A small sailing boat passes a lighthouse at dusk">
 
-Each picture of this film (1080 x 1920) took 0.8 seconds on four processor cores, and all 120 of them 1 minute 40. There is no model file behind it:
+Each picture of this film (1080 x 1920) took 0.9 seconds on four processor cores, and all 120 of them less than two minutes. There is no model file behind it:
 the scene is [a page of Python](examples/lighthouse.py).
 
 - **Any scene.** From Blender, from a model file (.glb, .fbx, .obj, .usd and others), from a few lines of Python, or from any program that can write
   [a simple folder](FORMAT.md).
 - **Clean pictures.** Motion blur, soft shadows, mirrors, light that bounces off walls, see-through things, lamps, skies. There is hardly any noise, so there is no denoiser that could smear things.
 - **Painted or plain.** A look is [a small text file](looks/painted.json) that you can change.
-- **Small.** About 2,600 lines of C++ that are meant to be read. Intel's Embree finds what the rays hit; everything else is here.
+- **Small.** About 2,800 lines of C++ that are meant to be read. Intel's Embree finds what the rays hit; everything else is here.
 - **The method too:** [How to make 3D films fast](METHOD.md), useful with any renderer.
 - **Made for people and for AI agents**, whichever you use: [AGENTS.md](AGENTS.md) tells them how to work with it.
 
@@ -61,7 +61,7 @@ Measured on a rented computer with four cores (Intel Xeon, 2.1 GHz) and no graph
 | `examples/hello.py`: a metal ball rolls past a box | 1080 x 1920 | 0.25 s |
 | `examples/room.py`: a room with one lamp | 1080 x 1080 | 0.3 s |
 | `examples/forest.py`: 4,000 trees, 21 million triangles | 1080 x 1080 | 0.8 s |
-| `examples/lighthouse.py`: moving water full of mirrors, the hard case | 1080 x 1920 | 0.8 s |
+| `examples/lighthouse.py`: moving water full of mirrors, the hard case | 1080 x 1920 | 0.9 s |
 
 That is in a film, one picture after the other; the very first one takes a little longer. None of them needed more than 1 GB of memory.
 

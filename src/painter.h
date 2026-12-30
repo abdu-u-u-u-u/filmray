@@ -132,6 +132,8 @@ struct Painter {
 
   struct Ask {      // what Embree wants to know with every question
     RTCIntersectArguments near_, far_; RTCOccludedArguments dark;
+    bool tell = false; V offered, arrived;      // tell: also add up what the sun and the lamps would give if nothing were in the way (offered), and what of it arrives
+    void clear() { offered = arrived = V(0.f); }
     Ask() { rtcInitIntersectArguments(&near_); near_.flags = RTC_RAY_QUERY_FLAG_COHERENT; rtcInitIntersectArguments(&far_); rtcInitOccludedArguments(&dark); }
   };
   struct Shot { alignas(64) RTCRayHit16 r; V way, from; F time, far, deep; I hit; };
@@ -164,7 +166,7 @@ struct Painter {
   };
   // A mirror has to wait until the rest of the first picture is there, because it may show it. from, to: where its rays start and go; share: how much of what it shows comes back to the eye;
   // rest: how much of that is left after haze, and if things shine through
-  struct Glass { V from, to, share; F rough, far, rest, time; I on; };
+  struct Glass { V from, to, share; F rough, far, rest, time; I on; V offered, arrived; };
   vector<vector<Glass>> glasses;       // for each row of blocks those of its blocks that have any
   vector<Known> first; int remembered = 0;                    // remembered: how many lamps
   vector<F> lampSeen, lampWorth;       // for each of them how much every dot sees of it, and how much of a difference that makes to the eye
@@ -291,11 +293,13 @@ struct Painter {
         through = pick(ask, scene.through(r, ask, &a.dark), through);
       }
       if (keep && noted) keep[j] = pick(on_, through, all(-1));
-      if (!(apart && noted) && !any(on_ & (through > 0.f))) continue;
+      const bool tell = a.tell && !(apart && noted);
+      if (!(apart && noted) && !tell && !any(on_ & (through > 0.f))) continue;
       V c = matt * part;
       if (polished) { V tint; const F g = shine(facing, eye, n, *way, to, polished->rough, polished->color, polished->metal, tint); c += tint * (g * (1 / (4 * (float)M_PI)) / d2); }
       c = pick(on_, c * V(l.light), V(0.f));
       if (apart && noted) apart[j] = c; else sum += c * larger(through, 0.f);
+      if (tell) a.offered += c, a.arrived += c * larger(through, 0.f);
     }
     return sum;
   }
@@ -318,9 +322,13 @@ struct Painter {
     if (skyShines && any(up)) {      // else: is it under the open sky? One look up from there, roughly the way it faces, has to do
       const V side = unit(cross(q.normal, V(P3{.31f, .22f, .92f}))), over = cross(side, q.normal);
       alignas(64) RTCRay16 r2; Scene::aim(r2, from, unit(q.normal + side * (o.upX * .8f) + over * (o.upY * .8f)), all(NOTHING), o.time, LIGHT, NUMBER);
-      c += pick(up, q.color * sky.falling(q.normal) * (scene.through(r2, up, &a.dark) * .85f + .08f), V(0.f));
+      const V full_ = pick(up, q.color * sky.falling(q.normal), V(0.f)); const F open_ = scene.through(r2, up, &a.dark) * .85f + .08f;
+      c += full_ * open_; if (a.tell) a.offered += full_, a.arrived += full_ * open_;
     }
-    if (sunOn) c += q.color * V(sunMatt) * (falls(facing) * sunSeen(from, on & (facing > 0.f), o, a, &known));
+    if (sunOn) {
+      const V full_ = pick(on & (facing > 0.f), q.color * V(sunMatt) * falls(facing), V(0.f)); const F seen_ = sunSeen(from, on & (facing > 0.f), o, a, &known);
+      c += full_ * seen_; if (a.tell) a.offered += full_, a.arrived += full_ * seen_;
+    }
     if (!lamps.empty()) c += lamplight(on, P, from, q.normal, q.color, o, a, .004f + .03f * usual, &known, nullptr, nullptr);
     return pick(on, c, V(0.f));
   }
@@ -349,6 +357,7 @@ struct Painter {
   V reflect(const Glass& g, const Round& o, Ask& a, Paint& k, const Light* known) const {
     const I ask = known ? g.on & ~known->polished : g.on, trace = known ? ask & ~known->free : ask;
     if (known) k.mirrored = known->mirrored;
+    const V offered = a.offered, arrived = a.arrived; a.clear();
     if (any(ask)) {
       alignas(64) RTCRayHit16 r; I there{};
       if (any(trace)) { Scene::aim(r.ray, g.from, g.to, all(NOTHING), g.time, MIRROR, o.lot); there = scene.find(r, trace, &a.far_); }
@@ -358,8 +367,9 @@ struct Painter {
       k.mirrored = pick(ask, c, k.mirrored); k.free = ask & ~there;
     }
     V c = k.mirrored * g.share;
-    c = pick(g.on, c * smaller(1.4f / larger(most(c), 1e-6f), 1.f), V(0.f));      // no brighter than white: or one ray more or less would show, as dancing dots
+    const F less = smaller(1.4f / larger(most(c), 1e-6f), 1.f); c = pick(g.on, c * less, V(0.f));      // no brighter than white: or one ray more or less would show, as dancing dots
     k.glint = seen(c);
+    if (a.tell) { const V part = pick(g.on, g.share * less, V(0.f)); a.offered = offered + a.offered * part; a.arrived = arrived + a.arrived * part; }
     return c;
   }
 
@@ -415,6 +425,7 @@ struct Painter {
       const F h = powOf(clamp((q.far - look.hazeFrom) * (1 / std::max(1e-6f, look.hazeTo - look.hazeFrom))), .8f) * look.haze;
       const V air = sky.see(unit(V(q.way.x, q.way.y, larger(q.way.z, .03f))), .15f);
       k.plain = mix(k.plain, air, h); k.sunny = mix(k.sunny, air, h); k.back = k.back * (1.f - h);
+      a.offered = a.offered * (1.f - h); a.arrived = a.arrived * (1.f - h);
       if (later) { later->rest *= 1.f - h; for (int j = 0; j < remembered; j++) k.light[j] = k.light[j] * (1.f - h); }
     }
     const V none(0.f);
@@ -432,6 +443,7 @@ struct Painter {
     if (!any(more)) return;
     const F part = pick(more, k.solid, all(1));
     k.plain = k.plain * part; k.sunny = k.sunny * part; k.back = k.back * part; k.covers = k.covers * part;
+    a.offered = a.offered * part; a.arrived = a.arrived * part; const bool tell = a.tell; a.tell = false;      // (what is behind glass isn't added up)
     if (later) { later->rest *= part; for (int j = 0; j < remembered; j++) k.light[j] = k.light[j] * part; }
     F left = 1.f - part; Shot b = q; Paint p; V f, n;
     for (int layer = 0; layer < 8 && any(more); layer++) {
@@ -447,6 +459,7 @@ struct Painter {
       k.plain += c; k.sunny += c; k.back += p.back * mine; k.covers += mine;
       left = pick(more, left * (1.f - p.solid), left); more &= (p.solid < .995f) & (left > .01f);
     }
+    a.tell = tell;
   }
 
   // ---- the light of the sky, at half size
@@ -605,11 +618,12 @@ struct Painter {
     light = sum * (1.f / whole); clear = c / whole;
   }
   // The colour of sixteen dots in the end: what the sun and the lamps make of them, and what they give back of the sky's light. In corners it gets darker
-  V inLight(const V& lit_, const V& back, I x, I y, const F& z) const {
+  V inLight(const V& lit_, const V& back, I x, I y, const F& z, F* dims = nullptr) const {      // dims: how much of the sun's and the lamps' light is left there
     V light; F clear; skyAt(x, y, z, light, clear);
     if (look.shadeAmount > 0) light = mix(light, shade * bright(light), look.shadeAmount);
     const F dark = clamp(1.f - (1.f - clear) * look.corners);
-    return lit_ * mix(all(1), dark, .55f) + back * light * dark;
+    const F left = mix(all(1), dark, .55f); if (dims) *dims = left;
+    return lit_ * left + back * light * dark;
   }
   V shade;
 
@@ -706,7 +720,8 @@ struct Painter {
       if (any(k.hit)) {
         for (int j = 0; j < remembered; j++) { const V c = lampLight[id * remembered + j] * larger(lampSeen[id * remembered + j], 0.f); k.plain += c; k.sunny += c; }
         if (any(k.polished)) {
-          const Glass& g = glasses[by][next++]; Paint p; const V c = reflect(g, block(bx, by, 0), a, p, nullptr) * g.rest;
+          Glass& g = glasses[by][next++]; Paint p; a.tell = !full; a.clear(); const V c = reflect(g, block(bx, by, 0), a, p, nullptr) * g.rest;
+          g.offered = a.offered * g.rest; g.arrived = a.arrived * g.rest; a.tell = false;
           k.plain += c; k.sunny += c; k.mirrored = p.mirrored; k.free = p.free; b.glint = p.glint;
         }
         shown[id] = pick(k.hit, inLight(mix(k.plain, k.sunny, k.sun), k.back, COLUMN + bx * 4, ROW + by * 4, k.deep), V(0.f)); covers = pick(k.hit, k.covers, covers);
@@ -829,22 +844,23 @@ struct Painter {
   }
 
   // What sixteen rays find, with all the light on it. early: they are among the first few of their dots
-  struct Found { V color; F covers, asked, sunny; I hit; };      // asked: does it face the sun? sunny: and how much of it does it see?
+  struct Found { V color, offered, arrived; F covers, asked, sunny; I hit; };      // asked: does it face the sun? sunny: and how much of it does it see?
   void search(const Round& o, bool early, Ask& a, Found& f) const {
     Shot q; shoot(q, o, a);
-    f.color = V(0.f); f.covers = f.asked = f.sunny = all(0); f.hit = q.hit;
+    f.color = f.offered = f.arrived = V(0.f); f.covers = f.asked = f.sunny = all(0); f.hit = q.hit;
     if (!any(q.hit)) return;
     I left = q.hit, x = toInt(o.x + .5f), y = toInt(o.y + .5f); Light light;
     if (!full) {
       I thing, u, v, exact; V inside, flat, place; whereIs(q.r, q.hit, thing, inside, flat, place);
       const I known = recall(q.hit, place, thing, inside, flat, u, v, exact);
       if (any(known)) {
-        alignas(64) float c[3][N] = {}, covers[N] = {}, asked[N] = {}, sunny[N] = {}, p[4][3][N] = {}; alignas(64) int rest[N], dusk[N] = {}; memcpy(rest, &left, 64); bool dusk_ = false;
+        alignas(64) float c[3][N] = {}, covers[N] = {}, asked[N] = {}, sunny[N] = {}, p[4][3][N] = {}, e[2][3][N] = {}; alignas(64) int rest[N], dusk[N] = {}; memcpy(rest, &left, 64); bool dusk_ = false;
         for (int i = 0; i < N; i++) {
           if (!exact[i]) continue;
           const size_t b = (size_t)(v[i] >> 2) * BW + (u[i] >> 2); const int d = (v[i] & 3) * 4 + (u[i] & 3); const Need& n = needs[b]; const Known& k = first[b];
           if (n.uneasy || (n.busy && early) || (n.ask & ~SUN)) continue;      // the paint changes here: look at the surface again
           rest[i] = 0; covers[i] = k.covers[d];
+          if (a.tell && slot[b] >= 0) { const Share& h = shares[slot[b]]; const V* from[2] = {&h.offered1, &h.arrived1}; for (int j = 0; j < 2; j++) e[j][0][i] = from[j]->x[d], e[j][1][i] = from[j]->y[d], e[j][2][i] = from[j]->z[d]; }
           if (k.facesSun[d]) {
             asked[i] = 1; sunny[i] = k.sun[d];
             if (n.ask & SUN) {      // the edge of a shadow: does this ray see the sun?
@@ -856,19 +872,24 @@ struct Painter {
           const V& s = shown[b]; c[0][i] = s.x[d]; c[1][i] = s.y[d]; c[2][i] = s.z[d];
         }
         auto get = [](float (*o_)[N]) { return V(load(o_[0]), load(o_[1]), load(o_[2])); };
-        memcpy(&left, rest, 64); f.color = get(c); f.covers = load(covers); f.asked = load(asked); f.sunny = load(sunny);
+        memcpy(&left, rest, 64); if (a.tell) f.offered = get(e[0]), f.arrived = get(e[1]);
+        f.color = get(c); f.covers = load(covers); f.asked = load(asked); f.sunny = load(sunny);
         if (dusk_) {
           I on; memcpy(&on, dusk, 64);
           const F sun = sunSeen(q.from + q.way * pick(on, q.far, all(0)) + get(p[3]), on, o, a);
-          f.color = pick(on, inLight(mix(get(p[0]), get(p[1]), sun), get(p[2]), u, v, q.deep), f.color); f.sunny = pick(on, sun, f.sunny);
+          F dims; f.color = pick(on, inLight(mix(get(p[0]), get(p[1]), sun), get(p[2]), u, v, q.deep, &dims), f.color);
+          if (a.tell) f.arrived += pick(on, (get(p[1]) - get(p[0])) * (dims * (sun - f.sunny)), V(0.f));
+          f.sunny = pick(on, sun, f.sunny);
         }
         const I lookAgain = left & known;
         if (any(lookAgain)) { remember(lookAgain, u, v, true, light); x = pick(lookAgain, u, x); y = pick(lookAgain, v, y); }
       }
     }
     if (!any(left)) return;
-    Paint p; V from, facing; paintAll(q, left, o, a, p, from, facing, &light);
-    f.color = pick(left, inLight(mix(p.plain, p.sunny, p.sun), p.back, x, y, q.deep), f.color); f.covers = pick(left, p.covers, f.covers);
+    a.clear(); Paint p; V from, facing; paintAll(q, left, o, a, p, from, facing, &light);
+    F dims; f.color = pick(left, inLight(mix(p.plain, p.sunny, p.sun), p.back, x, y, q.deep, &dims), f.color);
+    if (a.tell) { const V sun = pick(p.facesSun, p.sunny - p.plain, V(0.f)); f.offered = pick(left, (a.offered + sun) * dims, f.offered); f.arrived = pick(left, (a.arrived + sun * p.sun) * dims, f.arrived); }
+ f.covers = pick(left, p.covers, f.covers);
     const F e = pick(left & p.facesSun, all(1), all(0)); f.asked += e; f.sunny += e * p.sun;
   }
   void whereIs(const RTCRayHit16& r, I on, I& thing, V& inside, V& flat, V& place) const {
@@ -893,7 +914,7 @@ struct Painter {
   // A few rays for every dot of a block. Do they agree?
   void fewRays(int bx, int by, Ask& a) {
     const size_t id = (size_t)by * BW + bx; const Known& k = first[id];
-    done[id] = (uint8_t)few;
+    done[id] = (uint8_t)few; Share* h = slot[id] >= 0 ? &shares[slot[id]] : nullptr; a.tell = h;
     V sum = shown[id]; F hits = pick(k.hit, all(1), all(0)), covers = hits * k.covers, asked = pick(k.facesSun, all(1), all(0)), sunny = asked * k.sun;
     if (!any(k.hit)) hits = covers = asked = sunny = all(0);
     F low, high, cold, warm;      // the darkest and the brightest that its rays find, and the same for the tint
@@ -901,6 +922,7 @@ struct Painter {
     for (int s = 1; s < few; s++) {
       Found f; search(block(bx, by, s), true, a, f);
       if (!any(f.hit)) continue;
+      if (h) h->offered += f.offered, h->arrived += f.arrived;
       sum += f.color; covers += f.covers; hits += pick(f.hit, all(1), all(0)); asked += f.asked; sunny += f.sunny;
       const F l = seen(f.color), h = tintOf(f.color);
       low = pick(f.hit, smaller(low, l), low); high = pick(f.hit, larger(high, l), high); cold = pick(f.hit, smaller(cold, h), cold); warm = pick(f.hit, larger(warm, h), warm);
@@ -908,7 +930,8 @@ struct Painter {
     const I half = (sunny > .5f) & (sunny < asked - .5f);
     const I outline = (hits > 0.f) & (hits < few - .5f); const F apart = larger(high - low, warm - cold);
     torn[id] = any(half); odd[id] = bits(outline | half | ((hits > 0.f) & (apart > STRONG))); very[id] = bits(outline | ((hits > 0.f) & (apart > SHARP)));
-    const float part = 1.f / few; sum = sum * part; covers *= part;
+    const float part = 1.f / few; sum = sum * part; covers *= part; a.tell = false;
+    if (h) h->offered = h->offered * part, h->arrived = h->arrived * part, h->rays = all(few);
     means[id] = {seen(sum), tintOf(sum), covers}; intoPicture(bx, by, sum, covers);
   }
 
@@ -931,10 +954,15 @@ struct Painter {
     auto send = [&](int m, bool all_) {
       Line& l = lines[m]; int i = 0;
       for (; i < l.n && (all_ || i + 16 <= l.n); i += 16) {
-        const int n = std::min(16, l.n - i); Found f; search(together(l.q + i, n, m), false, a, f);
+        const int n = std::min(16, l.n - i); Found f; a.tell = !full; search(together(l.q + i, n, m), false, a, f); a.tell = false;
         if (!any(f.hit)) continue;
         alignas(64) float c[4][N]; store(c[0], f.color.x); store(c[1], f.color.y); store(c[2], f.color.z); store(c[3], f.covers);
         for (int j = 0; j < n; j++) { const One& o = l.q[i + j]; const float w = o.half ? part * many / half : part; for (int e = 0; e < 3; e++) lit.p[e].row(o.y)[o.x] += c[e][j] * w; cover.row(o.y)[o.x] += c[3][j] * w; }
+        if (!full) for (int j = 0; j < n; j++) {
+          const One& o = l.q[i + j]; const int e = slot[(size_t)(o.y >> 2) * BW + (o.x >> 2)], d = (o.y & 3) * 4 + (o.x & 3); if (e < 0) continue;
+          const float w = o.half ? part * many / half : part; Share& h = shares[e];
+          h.offered.x[d] += f.offered.x[j] * w; h.offered.y[d] += f.offered.y[j] * w; h.offered.z[d] += f.offered.z[j] * w; h.arrived.x[d] += f.arrived.x[j] * w; h.arrived.y[d] += f.arrived.y[j] * w; h.arrived.z[d] += f.arrived.z[j] * w;
+        }
       }
       const int rest = std::max(0, l.n - i); memmove(l.q, l.q + std::min(i, l.n), rest * sizeof(One)); l.n = rest;
     };
@@ -950,12 +978,124 @@ struct Painter {
         const uint16_t x = bx * 4 + (dots[i] & 3), y = by * 4 + (dots[i] >> 2), less = !all_[dots[i]]; const float w = (float)few / (less ? half : many);
         for (int e = 0; e < 3; e++) lit.p[e].row(y)[x] *= w;
         cover.row(y)[x] *= w;
+        if (const int e = full ? -1 : slot[(size_t)by * BW + bx]; e >= 0) { Share& h = shares[e]; const int d = dots[i]; for (V* v : {&h.offered, &h.arrived}) v->x[d] *= w, v->y[d] *= w, v->z[d] *= w; h.rays[d] = less ? half : many; }
       }
       for (int s = few; s < many; s++) { Line& l = lines[moment[s]]; for (int i = 0; i < n; i++) { const bool less = !all_[dots[i]]; if (!less || s < half) l.q[l.n++] = {(uint16_t)(bx * 4 + (dots[i] & 3)), (uint16_t)(by * 4 + (dots[i] >> 2)), (uint16_t)s, less}; } }
       for (int m = 0; m < MOMENTS; m++) send(m, false);
     }
     for (int m = 0; m < MOMENTS; m++) send(m, true);
     return count;
+  }
+
+  // For every block with the edge of a shadow in it, and for those around it, it is noted what the sun and the lamps would give if nothing were in the way, and how much of that arrives: offered1, arrived1
+  // by the first ray alone, the others by all rays of a dot together (their mean). rays: how many there were
+  struct Share {
+    V offered1, arrived1, offered, arrived; F rays;
+    V share; F light; float middle, uneven;      // what of it arrives, as a part of one; how bright the light would be; that part for the whole block, and how much its dots differ in it (squared)
+  };
+  vector<Share> shares; vector<int> slot;      // slot: which of them belongs to a block, or -1
+  static constexpr float CHANCE = .55f, NARROW = .7f;      // so far off, divided by the number of rays, is what a dot finds of a wide shadow. NARROW: from here on, an edge is too narrow to have grain
+  void share() {
+    slot.assign(first.size(), -1);
+    if (full) return;
+    vector<int> many_(BH + 1); vector<uint8_t> wide_(first.size());
+    crew.each(BH, [&](int by) {
+      for (int bx = 0; bx < BW; bx++) {
+        if (!needs[(size_t)by * BW + bx].ask) continue;
+        for (int i = std::max(0, bx - 1); i <= std::min(BW - 1, bx + 1); i++) wide_[(size_t)by * BW + i] = 1;
+      }
+    });
+    crew.each(BH, [&](int by) {
+      int n = 0; const size_t row = (size_t)by * BW, up = by ? row - BW : row, down = by + 1 < BH ? row + BW : row;
+      for (int bx = 0; bx < BW; bx++) if ((wide_[row + bx] | wide_[up + bx] | wide_[down + bx]) && any(first[row + bx].hit)) slot[row + bx] = n++;
+      many_[by + 1] = n;
+    });
+    for (int by = 0; by < BH; by++) many_[by + 1] += many_[by];
+    if ((int)shares.size() < many_[BH]) shares.resize(many_[BH] * 5 / 4);
+    crew.each(BH, [&](int by) {
+      size_t next = 0;
+      for (int bx = 0; bx < BW; bx++) {
+        const size_t id = (size_t)by * BW + bx; const Known& k = first[id]; const bool polished = any(k.polished); const Glass* g = polished ? &glasses[by][next++] : nullptr;
+        if (slot[id] < 0) continue;
+        Share& h = shares[slot[id] += many_[by]]; F dims; inLight(V(0.f), V(0.f), COLUMN + bx * 4, ROW + by * 4, k.deep, &dims);
+        V o = pick(k.facesSun, k.sunny - k.plain, V(0.f)), c = o * k.sun;
+        for (int j = 0; j < remembered; j++) { const size_t e = id * remembered + j; const V l = pick(lampSeen[e] >= 0.f, lampLight[e], V(0.f)); o += l; c += l * larger(lampSeen[e], 0.f); }
+        if (g) o += g->offered, c += g->arrived;
+        h.offered = h.offered1 = pick(k.hit, o * dims, V(0.f)); h.arrived = h.arrived1 = pick(k.hit, c * dims, V(0.f)); h.rays = all(1);
+      }
+    });
+  }
+
+  vector<int> weigh() {      // works out the second half of all that, and says which blocks there are
+    vector<int> todo; for (size_t i = 0; i < slot.size(); i++) if (slot[i] >= 0) todo.push_back((int)i);
+    crew.each(((int)todo.size() + 63) / 64, [&](int part) {
+      for (int e = part * 64; e < std::min((int)todo.size(), part * 64 + 64); e++) {
+        Share& h = shares[slot[todo[e]]]; const V& o = h.offered; const F least = most(o) * .01f + 1e-9f; h.light = bright(o);
+        h.share = {h.arrived.x / larger(o.x, least), h.arrived.y / larger(o.y, least), h.arrived.z / larger(o.z, least)};
+        const F s = bright(h.share); float sum = 0, squares = 0, whole = 0; for (int i = 0; i < N; i++) if (h.light[i] > 1e-6f) { const float l = h.light[i]; sum += l * s[i]; squares += l * s[i] * s[i]; whole += l; }
+        h.middle = whole > 0 ? sum / whole : -1; h.uneven = whole > 0 ? squares / whole - h.middle * h.middle : 0;
+      }
+    });
+    return todo;
+  }
+  float change(size_t id, int bx, int by) const {      // how much that part changes from this block to those around it
+    float low = 1, high = 0;
+    for (int j = std::max(0, by - 1); j <= std::min(BH - 1, by + 1); j++) for (int i = std::max(0, bx - 1); i <= std::min(BW - 1, bx + 1); i++) {
+      const size_t o = (size_t)j * BW + i; if (slot[o] < 0) continue;
+      const float m = shares[slot[o]].middle; if (m >= 0 && (tiles[id].thing < 0 || beside_(tiles[id], tiles[o]))) low = std::min(low, m), high = std::max(high, m);
+    }
+    return std::max(0.f, high - low);
+  }
+  // In a wide shadow the few rays of a dot disagree, but only because they looked at different spots of the lamp. That will be evened out, so more rays would be wasted. So where the light changes
+  // slowly, and the dots of a block differ no more than chance makes them, the dots are judged as if every one of them got the block's mean of it
+  void spare() {
+    const vector<int> todo = weigh(); const float chance = CHANCE * CHANCE / (few * few) * 1.3f;
+    crew.each(((int)todo.size() + 63) / 64, [&](int part) {
+      for (int e = part * 64; e < std::min((int)todo.size(), part * 64 + 64); e++) {
+        const size_t id = todo[e]; const Share& h = shares[slot[id]]; const int bx = id % BW, by = id / BW;
+        if (done[id] < few || needs[id].uneasy || needs[id].busy || h.middle < 0 || h.uneven > chance || change(id, bx, by) > .2f) continue;
+        V mean_; F covers; F* to[4] = {&mean_.x, &mean_.y, &mean_.z, &covers}; const Plane* from[4] = {&lit.p[0], &lit.p[1], &lit.p[2], &cover};
+        for (int c = 0; c < 4; c++) for (int j = 0; j < 4; j++) memcpy((float*)to[c] + j * 4, from[c]->row(std::min(H - 1, by * 4 + j)) + bx * 4, 16);
+        const V all_ = mean_ + h.offered * h.middle - h.arrived, one = shown[id] + h.offered1 * h.middle - h.arrived1; const F a = seen(all_), t = tintOf(all_), apart = larger(size(a - seen(one)), size(t - tintOf(one)));
+        const I outline = covers < first[id].covers - .001f;
+        odd[id] = bits(outline | (apart > STRONG * .35f)); very[id] = bits(outline | (apart > SHARP * .35f)); means[id] = {a, t, covers}; needs[id].dusk = false;
+      }
+    });
+  }
+
+  // The edge of a wide shadow is grainy, because each dot has looked at only a few spots of the lamp, and in the dark part one spot more or less is easy to see. But any 4 x 4 dots together have looked
+  // everywhere. So what share of the light arrives is evened out over them, apart from the colours: then paint and patterns stay as they are. Only dots of the same surface count, and only if their
+  // shares are no further apart than chance can bring them: so sharp edges stay sharp
+  void evenShadows() {
+    const vector<int> todo = weigh();
+    crew.each(((int)todo.size() + 31) / 32, [&](int part) {
+      for (int e = part * 32; e < std::min((int)todo.size(), part * 32 + 32); e++) {
+        const size_t id = todo[e]; const int bx = id % BW, by = id / BW; const Share& h = shares[slot[id]]; const Known& k = first[id]; const float differ = change(id, bx, by), slow = (NARROW - differ) / (NARROW * .4f);
+        if (!any(h.light > 1e-6f) || slow <= 0 || (differ < .002f && h.uneven < 1e-5f)) continue;      // a narrow edge has no grain that could be seen, and where all is alike there is nothing to do
+        // it and the eight blocks around it as 12 x 12 dots
+        enum { RED, GREEN, BLUE, LIGHT_, OFTEN, X_, Y_, Z_, FX, FY, FZ, THING_, ALL_ }; alignas(64) float g[ALL_][12][12];
+        for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) {
+          const int u = bx + i - 1, v = by + j - 1; const size_t o = (size_t)v * BW + u; const bool there = u >= 0 && v >= 0 && u < BW && v < BH && slot[o] >= 0;
+          if (!there) { for (int f = 0; f < ALL_; f++) for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) g[f][j * 4 + r][i * 4 + c] = f == LIGHT_ ? -1 : 0; continue; }
+          const Share& q = shares[slot[o]]; const Known& m = first[o]; const F off_ = pick(q.rays > 1.5f, CHANCE / q.rays, all(0)), often = off_ * off_; const F th = toFloat(m.thing), lit_ = pick(m.hit, q.light, all(-1));
+          const F* from[ALL_] = {&q.share.x, &q.share.y, &q.share.z, &lit_, &often, &m.inside.x, &m.inside.y, &m.inside.z, &m.flat.x, &m.flat.y, &m.flat.z, &th};
+          for (int f = 0; f < ALL_; f++) for (int r = 0; r < 4; r++) memcpy(&g[f][j * 4 + r][i * 4], (const float*)from[f] + r * 4, 16);
+        }
+        auto at = [&](int f, int dx, int dy) { F r; for (int j = 0; j < 4; j++) memcpy((float*)&r + j * 4, &g[f][4 + dy + j][4 + dx], 16); return r; };
+        const F sees = bright(h.share), th = toFloat(k.thing), mine = pick(h.rays > 1.5f, CHANCE / h.rays, all(0)); const I mirror = k.polished; V sum(0.f); F whole = all(1e-6f);
+        for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+          const V c(at(RED, dx, dy), at(GREEN, dx, dy), at(BLUE, dx, dy)); const F light = at(LIGHT_, dx, dy);
+          const F chance = root(mine * mine + at(OFTEN, dx, dy)) * 3.f + .02f, apart = size(bright(c) - sees);
+          const V away = V(at(X_, dx, dy), at(Y_, dx, dy), at(Z_, dx, dy)) - k.inside, flat(at(FX, dx, dy), at(FY, dx, dy), at(FZ, dx, dy));
+          I same = (light > h.light * .1f) & (at(THING_, dx, dy) == th) & (size(dot(flat, k.flat)) > .9f) & (size(dot(away, k.flat)) < k.one * 3.f);
+          same &= ~mirror | ((light > h.light * .5f) & (light < h.light * 2.f));
+          const F w = clamp(1.5f - apart * 1.5f / chance) * pick(same, all((dx == 2 || dx == -2 ? .5f : 1.f) * (dy == 2 || dy == -2 ? .5f : 1.f)), all(0));
+          sum += (c - h.share) * w; whole += w;
+        }
+        const V added = pick(k.hit & (h.light > 1e-6f), sum * (std::min(1.f, slow) / whole) * h.offered, V(0.f));
+        for (int c = 0; c < 3; c++) { const F& v = c == 0 ? added.x : c == 1 ? added.y : added.z; for (int j = 0; j < 4 && by * 4 + j < H; j++) { float* to = lit.p[c].row(by * 4 + j) + bx * 4; for (int i = 0; i < 4; i++) to[i] = std::max(0.f, to[i] + v[j * 4 + i]); } }
+      }
+    });
   }
 
   // The edge of a soft shadow is still a little grainy, because each dot has looked at other spots of the lamp. But any 4 x 4 dots together have looked everywhere, so their mean isn't. Only dots
@@ -1007,6 +1147,7 @@ struct Painter {
     watch("a few more rays", [&] {
       blocks([&](int bx, int by, size_t id, Ask&) { needs[id] = need(bx, by); }); settled = true;
       if (!full) darkSide();
+      share();
       if (moves) reachOut();
       if (full) for (Need& n : needs) n.rays = few;
       blocks([&](int bx, int by, size_t id, Ask& a) { if (needs[id].rays > 1) fewRays(bx, by, a); });
@@ -1024,9 +1165,10 @@ struct Painter {
     });
     watch("many more rays", [&] {
       for (size_t i = 0; i < needs.size(); i++) if (torn[i]) needs[i].ask |= SUN;
+      if (!full) spare();
       std::atomic<long> count{0};
       if (many > few) crew.each(BH, [&](int by) { static thread_local Ask a; count += manyRays(by, a); });
-      if (!full) calm();
+      if (!full) evenShadows(), calm();
       dotsMany = count; dotsFew = -dotsMany; for (uint8_t n : done) dotsFew += n > 1 ? 16 : 0; dotsOne = (long)done.size() * 16 - dotsFew - dotsMany;
     });
   }

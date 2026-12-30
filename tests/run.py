@@ -75,6 +75,12 @@ dim.lamp((0, 0, 1.5), "#ffffff", watts=400, radius=.03, aim=(0, 0, -1), angle=50
 q = np.asarray(Image.open(OUT / "no squares/00000.png").convert("L")).astype(float)[:352, :352].reshape(44, 8, 44, 8).mean((1, 3)); q = np.quantile(np.abs(q[1:-1, 1:-1] - (q[1:-1, :-2] + q[1:-1, 2:] + q[:-2, 1:-1] + q[2:, 1:-1]) / 4), .9)
 check("no squares near a small bright thing", q < 2, f"patches differ from those around them by {q:.1f} of 255")
 
+wide = Film(OUT / "wide", size=(360, 360), frames=1, look={"like": "plain", "grain": 0}, sky={"color": "#141b30"}, sun={"from": (-.5, -1, .62), "color": "#ffd9b0", "strength": 3, "wide": 5})      # a very wide shadow on a wall and in a mirror: no coarse dots
+wide.mesh("wall", *box((8, .1, 4)), material=wide.material("chalk", "#c9c4ba", rough=.9)); wide.thing("wall", at=place((0, 2, 2))); wide.mesh("lake", *box((8, 8, .1)), material=wide.material("mirror", "#c8d0d8", metal=1, rough=.02)); wide.thing("lake", at=place((0, 0, -.05)))
+wide.mesh("roof", *box((12, .2, 2)), material=wide.material("roof", "#806050")); wide.thing("roof", at=place((0, -7, 6.6))); wide.camera((0, -5, 1.1), (0, 2, .55), fov=34); wide.save(); run(wide.scene, OUT / "no dots", 0, "--png")
+a = np.asarray(Image.open(OUT / "no dots/00000.png").convert("L")).astype(float); a = np.abs(a[2:-2, 2:-2] - sum(a[i:356 + i, j:356 + j] for i in range(5) for j in range(5)) / 25)
+for name, part in (("on a wall", a[60:200]), ("in a mirror", a[230:340])): check(f"no coarse dots in a wide shadow {name}", np.quantile(part, .98) < 4, f"dots differ from those around them by {np.quantile(part, .98):.1f} of 255")
+
 # ---- running it
 
 a = OUT / "running"; r = run(film.scene, a, "0-5", "--size", "96x96", "--part", "1/2"); r2 = run(film.scene, a, "0-5", "--size", "96x96", "--part", "2/2")
